@@ -10,7 +10,7 @@ class DocDiffApp:
     def __init__(self, root):
         self.root = root
         self.root.title("DocDiff - 文书比对助手")
-        self.root.geometry("1100x850") #稍微加宽一点
+        self.root.geometry("1100x850")
         
         self.file_path_a = ""
         self.file_path_b = ""
@@ -64,8 +64,8 @@ class DocDiffApp:
         tk.Label(legend_frame, text="图例：", font=("Arial", 10, "bold")).pack(side=tk.LEFT)
         tk.Label(legend_frame, text="[删除]", fg="#FF3B30", font=("Arial", 10, "overstrike")).pack(side=tk.LEFT, padx=5)
         tk.Label(legend_frame, text="[新增]", fg="#34C759", font=("Arial", 10, "bold")).pack(side=tk.LEFT, padx=5)
-        
-        # 文本框
+        tk.Label(legend_frame, text="[↵ 换行符]", fg="#999", font=("Arial", 10)).pack(side=tk.LEFT, padx=5)
+
         self.text_area = scrolledtext.ScrolledText(
             result_frame, 
             font=("Georgia", 14), 
@@ -74,9 +74,9 @@ class DocDiffApp:
         )
         self.text_area.pack(fill=tk.BOTH, expand=True)
 
-        # 标签配置
+        # 颜色配置
         self.text_area.tag_config("deleted", foreground="#FF3B30", overstrike=True) 
-        self.text_area.tag_config("added", foreground="#34C759", font=("Georgia", 14, "bold"))
+        self.text_area.tag_config("added", foreground="#34C759", font=("Georgia", 14))
         self.text_area.tag_config("info", foreground="#007AFF") 
 
     def load_file_a(self):
@@ -97,7 +97,7 @@ class DocDiffApp:
         """读取docx，返回合并后的全文字符串"""
         try:
             doc = docx.Document(path)
-            # 过滤空段落，用换行符连接
+            # 必须用 "\n" 连接，确保原始换行信息存在
             return "\n".join([p.text for p in doc.paragraphs if p.text.strip()])
         except Exception as e:
             messagebox.showerror("错误", f"读取文件失败: {path}\n{e}")
@@ -117,68 +117,61 @@ class DocDiffApp:
 
     def split_sentences_smart(self, text):
         """
-        修复版分句：
-        将 [.!?] 以及 [换行符] 都视为切分点。
-        这样句子在不同段落也能被识别为同一句。
+        分步切分逻辑 (修复版)：
+        1. 先按换行符 \n 切分，确保 \n 独立。
+        2. 再按标点切分，但此时只匹配 [ \t] 而不匹配换行。
         """
-        # 正则含义：以 . ! ? 或者 \n 进行分割，且保留分割符
-        # \n+ 匹配一个或多个换行
-        parts = re.split(r'([.!?]+\s+|\n+)', text)
-        sentences = []
-        current = ""
-        for part in parts:
-            current += part
-            # 如果当前部分包含分隔符，或者是最后一部分
-            if re.search(r'([.!?]+\s+|\n+)$', part) or part == parts[-1]:
-                if current.strip():
-                    sentences.append(current)
-                current = ""
-        return sentences
+        # 步骤1: 先把换行符单独切出来
+        # 例子: "Hi.\nBye." -> ['Hi.', '\n', 'Bye.']
+        primary_chunks = re.split(r'(\n+)', text)
+        
+        final_sentences = []
+        
+        for chunk in primary_chunks:
+            # 如果这一块是纯换行符，直接加入
+            if re.match(r'^\n+$', chunk):
+                final_sentences.append(chunk)
+                continue
+                
+            # 如果是空字符串，跳过
+            if not chunk:
+                continue
+                
+            # 步骤2: 对非换行内容，进行标点切分
+            # 正则：匹配 .!? 后面跟空格(不含换行)或字符串结尾
+            # [ \t]* 表示只匹配水平空白，不匹配 \n
+            pattern = r'([.!?]+[ \t]*)'
+            
+            parts = re.split(pattern, chunk)
+            
+            current_sent = ""
+            for part in parts:
+                current_sent += part
+                # 如果这一部分是以标点+空格结尾的，说明一句结束了
+                # 或者是原文最后一部分
+                if re.search(r'[.!?]+[ \t]*$', part) or part == parts[-1]:
+                    if current_sent: # 不添加空 Token
+                        final_sentences.append(current_sent)
+                    current_sent = ""
+                    
+            if current_sent:
+                final_sentences.append(current_sent)
 
-    # --- 三种比对逻辑 ---
+        return final_sentences
 
-    def run_paragraph_mode(self):
-        """宏观模式：以段落为单位比对"""
-        paras_a = self.get_paragraphs(self.file_path_a)
-        paras_b = self.get_paragraphs(self.file_path_b)
-        if not paras_a or not paras_b: return
-
-        matcher = difflib.SequenceMatcher(None, paras_a, paras_b)
-        for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-            if tag == 'equal':
-                for p in paras_a[i1:i2]: self.text_area.insert(tk.END, p + "\n\n", "common")
-            elif tag == 'delete':
-                for p in paras_a[i1:i2]: self.text_area.insert(tk.END, p + "\n\n", "deleted")
-            elif tag == 'insert':
-                for p in paras_b[j1:j2]: self.text_area.insert(tk.END, p + "\n\n", "added")
-            elif tag == 'replace':
-                # 段落模式下，Replace 直接整段标红/绿，不纠结细节
-                for p in paras_a[i1:i2]: self.text_area.insert(tk.END, p + "\n\n", "deleted")
-                for p in paras_b[j1:j2]: self.text_area.insert(tk.END, p + "\n\n", "added")
-
-    def run_word_mode(self):
-        """精准模式：全文当作一个长字符串，按单词比对"""
-        text_a = self.get_text_content(self.file_path_a)
-        text_b = self.get_text_content(self.file_path_b)
-        if not text_a or not text_b: return
-
-        # 全文切词
-        words_a = self.tokenize_words(text_a)
-        words_b = self.tokenize_words(text_b)
-
-        matcher = difflib.SequenceMatcher(None, words_a, words_b)
-        for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-            frag_a = "".join(words_a[i1:i2])
-            frag_b = "".join(words_b[j1:j2])
-            if tag == 'equal':
-                self.text_area.insert(tk.END, frag_a, "common")
-            elif tag == 'replace':
-                self.text_area.insert(tk.END, frag_a, "deleted")
-                self.text_area.insert(tk.END, frag_b, "added")
-            elif tag == 'delete':
-                self.text_area.insert(tk.END, frag_a, "deleted")
-            elif tag == 'insert':
-                self.text_area.insert(tk.END, frag_b, "added")
+    # --- UI 辅助函数：可视化换行 ---
+    def insert_visual(self, text, tag):
+        """如果是换行符且有变化，显示可视化符号"""
+        if text.strip() == "" and "\n" in text:
+            # 如果是纯换行符，且被删除或新增
+            if tag == "deleted" or tag == "added":
+                # 插入一个可视化的回车符号，再换行
+                self.text_area.insert(tk.END, "↵", tag)
+                self.text_area.insert(tk.END, "\n", "common") # 保持排版，但不带颜色
+            else:
+                self.text_area.insert(tk.END, text, tag)
+        else:
+            self.text_area.insert(tk.END, text, tag)
 
     def run_smart_mode(self):
         """智能模式：句子切分 + 相似度阈值"""
@@ -190,35 +183,44 @@ class DocDiffApp:
         sents_a = self.split_sentences_smart(text_a)
         sents_b = self.split_sentences_smart(text_b)
 
+        # # --- 【新增日志】在这里打印切分结果 ---
+        # print("----- Debug Log: 文书 A 的切分结果 -----")
+        # print(sents_a) 
+        # print("----- Debug Log: 文书 B 的切分结果 -----")
+        # print(sents_b)
+        # print("---------------------------------------")
+        # # ----------------------------------------
+
         # 2. 句子列表比对
-        sent_matcher = difflib.SequenceMatcher(None, sents_a, sents_b)
+        sent_matcher = difflib.SequenceMatcher(None, sents_a, sents_b, autojunk=False)
 
         for tag, i1, i2, j1, j2 in sent_matcher.get_opcodes():
             block_a = sents_a[i1:i2]
             block_b = sents_b[j1:j2]
 
             if tag == 'equal':
-                for s in block_a: self.text_area.insert(tk.END, s, "common")
+                for s in block_a: self.insert_visual(s, "common")
             elif tag == 'delete':
-                for s in block_a: self.text_area.insert(tk.END, s, "deleted")
+                for s in block_a: self.insert_visual(s, "deleted")
             elif tag == 'insert':
-                for s in block_b: self.text_area.insert(tk.END, s, "added")
+                for s in block_b: self.insert_visual(s, "added")
             elif tag == 'replace':
                 # 检查相似度
                 str_a = "".join(block_a)
                 str_b = "".join(block_b)
-                ratio = difflib.SequenceMatcher(None, str_a, str_b).ratio()
+                # 计算相似度时，去除换行符影响，只比对文字
+                ratio = difflib.SequenceMatcher(None, str_a.strip(), str_b.strip()).ratio()
 
                 if ratio < 0.5:
-                    # 差异大，整段替换
-                    self.text_area.insert(tk.END, str_a, "deleted")
-                    self.text_area.insert(tk.END, "\n") # 视觉分隔
-                    self.text_area.insert(tk.END, str_b, "added")
-                    self.text_area.insert(tk.END, "\n")
+                    # 差异大
+                    self.insert_visual(str_a, "deleted")
+                    if not str_a.endswith('\n'): self.text_area.insert(tk.END, "\n")
+                    self.insert_visual(str_b, "added")
+                    if not str_b.endswith('\n'): self.text_area.insert(tk.END, "\n")
                 else:
                     # 差异小，单词级比对
                     self.diff_words_in_text(str_a, str_b)
-    
+
     def diff_words_in_text(self, text_a, text_b):
         """辅助函数：纯文本的单词比对"""
         words_a = self.tokenize_words(text_a)
@@ -227,12 +229,35 @@ class DocDiffApp:
         for tag, i1, i2, j1, j2 in matcher.get_opcodes():
             frag_a = "".join(words_a[i1:i2])
             frag_b = "".join(words_b[j1:j2])
-            if tag == 'equal': self.text_area.insert(tk.END, frag_a, "common")
+            if tag == 'equal': self.insert_visual(frag_a, "common")
             elif tag == 'replace':
-                self.text_area.insert(tk.END, frag_a, "deleted")
-                self.text_area.insert(tk.END, frag_b, "added")
-            elif tag == 'delete': self.text_area.insert(tk.END, frag_a, "deleted")
-            elif tag == 'insert': self.text_area.insert(tk.END, frag_b, "added")
+                self.insert_visual(frag_a, "deleted")
+                self.insert_visual(frag_b, "added")
+            elif tag == 'delete': self.insert_visual(frag_a, "deleted")
+            elif tag == 'insert': self.insert_visual(frag_b, "added")
+
+    # 宏观和精准模式也稍微更新一下 insert 方法
+    def run_paragraph_mode(self):
+        paras_a = self.get_paragraphs(self.file_path_a)
+        paras_b = self.get_paragraphs(self.file_path_b)
+        if not paras_a or not paras_b: return
+        matcher = difflib.SequenceMatcher(None, paras_a, paras_b)
+        for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+            if tag == 'equal':
+                for p in paras_a[i1:i2]: self.text_area.insert(tk.END, p + "\n\n", "common")
+            elif tag == 'delete':
+                for p in paras_a[i1:i2]: self.text_area.insert(tk.END, p + "\n\n", "deleted")
+            elif tag == 'insert':
+                for p in paras_b[j1:j2]: self.text_area.insert(tk.END, p + "\n\n", "added")
+            elif tag == 'replace':
+                for p in paras_a[i1:i2]: self.text_area.insert(tk.END, p + "\n\n", "deleted")
+                for p in paras_b[j1:j2]: self.text_area.insert(tk.END, p + "\n\n", "added")
+
+    def run_word_mode(self):
+        text_a = self.get_text_content(self.file_path_a)
+        text_b = self.get_text_content(self.file_path_b)
+        if not text_a or not text_b: return
+        self.diff_words_in_text(text_a, text_b)
 
     def compare_docs(self):
         if not self.file_path_a or not self.file_path_b:
