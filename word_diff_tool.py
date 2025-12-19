@@ -6,10 +6,10 @@ import difflib
 import re
 import os
 
-class DocDiffApp:
+class WordDiffApp:
     def __init__(self, root):
         self.root = root
-        self.root.title("DocDiff - 文书比对助手")
+        self.root.title("WordDiff - Word比对助手")
         self.root.geometry("1100x850")
         
         self.file_path_a = ""
@@ -280,5 +280,5 @@ class DocDiffApp:
 
 if __name__ == "__main__":
     root = tk.Tk()
-    app = DocDiffApp(root)
+    app = WordDiffApp(root)
     root.mainloop()
