@@ -27,13 +27,13 @@ class WordDiffApp:
         # 文件 A 选择区
         self.btn_a = tk.Button(control_frame, text="选择旧版本 (A)", command=self.load_file_a, **btn_config)
         self.btn_a.grid(row=0, column=0, sticky="w")
-        self.label_a = tk.Label(control_frame, text="未选择文件", fg="#666")
+        self.label_a = tk.Label(control_frame, text="未选择文件")
         self.label_a.grid(row=0, column=1, sticky="w", padx=10)
 
         # 文件 B 选择区
         self.btn_b = tk.Button(control_frame, text="选择新版本 (B)", command=self.load_file_b, **btn_config)
         self.btn_b.grid(row=1, column=0, sticky="w", pady=(10, 0))
-        self.label_b = tk.Label(control_frame, text="未选择文件", fg="#666")
+        self.label_b = tk.Label(control_frame, text="未选择文件")
         self.label_b.grid(row=1, column=1, sticky="w", padx=10, pady=(10, 0))
 
         # --- 右侧功能区 ---
@@ -66,7 +66,7 @@ class WordDiffApp:
 
         # 开始按钮
         self.btn_compare = tk.Button(action_frame, text="开始比对", command=self.compare_docs, 
-                                     bg="#007AFF", fg="white", font=("Arial", 13, "bold"), width=15)
+                                     font=("Arial", 13, "bold"), width=15)
         self.btn_compare.pack()
 
         # --- 底部结果显示区 ---
@@ -125,7 +125,7 @@ class WordDiffApp:
     def _update_file_label(self, label, path, has_rev):
         text = os.path.basename(path)
         if has_rev: label.config(text=text + " (⚠️ 含修订)", fg="#FF9500")
-        else: label.config(text=text, fg="black")
+        else: label.config(text=text)
 
     def _show_revision_warning(self, filename_tag):
         messagebox.showwarning("检测到修订", f"{filename_tag} 包含未接受的修订。\n请在右侧选择读取模式：\n- 接受所有：比对最终效果\n- 拒绝所有：比对原始效果")
