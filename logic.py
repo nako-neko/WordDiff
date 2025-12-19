@@ -1,5 +1,5 @@
 import docx
-from docx.oxml.ns import qn  # 用于定位 Word XML 的命名空间
+from docx.oxml.ns import qn
 import difflib
 import re
 import os
@@ -28,9 +28,9 @@ def check_revisions(path):
     except Exception:
         return False
 
-def get_para_text_final_view(paragraph):
+def get_para_text_with_mode(paragraph, mode="accept"):
     """
-    [核心函数] 解析段落 XML，模拟“接受所有修订”后的最终文本视图。
+    [核心函数] 解析段落 XML，根据模式提取文本。
     
     原理:
     python-docx 默认的 .text 属性可能无法准确读取未接受的修订。
@@ -40,31 +40,44 @@ def get_para_text_final_view(paragraph):
     3. 提取 <w:r> (常规内容) 内部的文本。
     
     Args:
-        paragraph (docx.text.paragraph.Paragraph): docx 段落对象
-        
-    Returns:
-        str: 处理后的纯文本
+        paragraph: docx 段落对象
+        mode (str): 
+            'accept' - 模拟接受所有修订 (最终版: 读ins, 忽略del)
+            'reject' - 模拟拒绝所有修订 (原始版: 忽略ins, 读del)
     """
     text = ""
-    # 遍历段落下的所有子元素 (Child Elements)
     for child in paragraph._element:
         tag = child.tag
         
-        # Case 1: 删除修订 (<w:del>)
-        # 用户在 Word 中删除了但这部分还没接受。我们应当忽略它。
-        if tag == qn('w:del'):
-            continue
-        
-        # Case 2: 插入修订 (<w:ins>) 或 常规文本 (<w:r>)
-        # 我们需要深入节点内部寻找 <w:t> (Text) 标签
-        # child.iter(qn('w:t')) 会递归查找该节点下所有的文本节点
-        for text_node in child.iter(qn('w:t')):
-            if text_node.text:
-                text += text_node.text
-                
+        # === 模式 1: 接受所有修订 (最终版) ===
+        if mode == "accept":
+            # 忽略删除标记
+            if tag == qn('w:del'):
+                continue
+            # 读取插入标记 和 普通文本
+            # 插入内容的文本在 <w:t> 中
+            for text_node in child.iter(qn('w:t')):
+                if text_node.text: text += text_node.text
+
+        # === 模式 2: 拒绝所有修订 (原始版) ===
+        elif mode == "reject":
+            # 忽略插入标记 (因为这是后来加的)
+            if tag == qn('w:ins'):
+                continue
+            
+            # 读取删除标记 (因为这是原本有的)
+            if tag == qn('w:del'):
+                # 注意：删除线里的文字通常在 <w:delText> 标签里
+                for text_node in child.iter(qn('w:delText')):
+                    if text_node.text: text += text_node.text
+            else:
+                # 普通文本 (没动的)
+                for text_node in child.iter(qn('w:t')):
+                    if text_node.text: text += text_node.text
+                    
     return text
 
-def get_doc_content(path):
+def get_doc_content(path, mode="accept"):
     """
     读取整个 Word 文档，返回拼接后的文本字符串。
     
@@ -74,21 +87,20 @@ def get_doc_content(path):
     """
     try:
         doc = docx.Document(path)
-        # 列表推导式：只保留非空段落
-        paragraphs = [get_para_text_final_view(p) for p in doc.paragraphs]
-        # 过滤掉纯空白段落后拼接
+        # 将 mode 传递给解析函数
+        paragraphs = [get_para_text_with_mode(p, mode) for p in doc.paragraphs]
         return "\n".join([p for p in paragraphs if p.strip()])
     except Exception as e:
         print(f"Error reading {path}: {e}")
         return None
 
-def get_doc_paragraphs(path):
+def get_doc_paragraphs(path, mode="accept"): # 增加 mode 参数
     """
     读取整个 Word 文档，返回段落列表。
     """
     try:
         doc = docx.Document(path)
-        return [get_para_text_final_view(p) for p in doc.paragraphs if get_para_text_final_view(p).strip()]
+        return [get_para_text_with_mode(p, mode) for p in doc.paragraphs if get_para_text_with_mode(p, mode).strip()]
     except Exception as e:
         print(f"Error reading {path}: {e}")
         return None

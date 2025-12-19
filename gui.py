@@ -40,21 +40,29 @@ class WordDiffApp:
         action_frame = tk.Frame(control_frame)
         action_frame.grid(row=0, column=2, rowspan=2, padx=30, sticky="e")
 
-        # 粒度下拉菜单
+        # 1. 粒度选择
         tk.Label(action_frame, text="比对粒度：", font=("Arial", 12)).pack(anchor="w")
         self.mode_var = tk.StringVar()
         self.mode_combo = ttk.Combobox(action_frame, textvariable=self.mode_var, state="readonly", width=18)
         self.mode_combo['values'] = ("智能模式 (句子+阈值)", "精准模式 (纯单词)", "宏观模式 (段落)")
         self.mode_combo.current(0)
-        self.mode_combo.pack(pady=(2, 5))
+        self.mode_combo.pack(pady=(0, 5))
 
-        # 高亮开关
+        # 2. 修订模式处理
+        tk.Label(action_frame, text="修订读取：", font=("Arial", 12)).pack(anchor="w")
+        self.revision_mode_var = tk.StringVar()
+        self.rev_combo = ttk.Combobox(action_frame, textvariable=self.revision_mode_var, state="readonly", width=18)
+        self.rev_combo['values'] = ("接受所有 (最终版)", "拒绝所有 (原始版)")
+        self.rev_combo.current(0) # 默认接受
+        self.rev_combo.pack(pady=(0, 5))
+
+        # 3. 高亮开关
         self.highlight_var = tk.BooleanVar(value=True) 
         self.chk_highlight = tk.Checkbutton(action_frame, text="开启背景高亮", 
                                             variable=self.highlight_var, 
                                             command=self.update_tag_style,
                                             font=("Arial", 11))
-        self.chk_highlight.pack(anchor="w", pady=(0, 10))
+        self.chk_highlight.pack(anchor="w", pady=(5, 10))
 
         # 开始按钮
         self.btn_compare = tk.Button(action_frame, text="开始比对", command=self.compare_docs, 
@@ -116,13 +124,11 @@ class WordDiffApp:
 
     def _update_file_label(self, label, path, has_rev):
         text = os.path.basename(path)
-        if has_rev:
-            label.config(text=text + " (⚠️ 含修订)", fg="#FF9500")
-        else:
-            label.config(text=text, fg="black")
+        if has_rev: label.config(text=text + " (⚠️ 含修订)", fg="#FF9500")
+        else: label.config(text=text, fg="black")
 
     def _show_revision_warning(self, filename_tag):
-        messagebox.showwarning("检测到修订", f"{filename_tag} 包含未接受的修订。\n程序将强制读取所有【新增内容】，忽略【删除内容】。")
+        messagebox.showwarning("检测到修订", f"{filename_tag} 包含未接受的修订。\n请在右侧选择读取模式：\n- 接受所有：比对最终效果\n- 拒绝所有：比对原始效果")
 
     def insert_visual(self, text, tag):
         """可视化处理：将换行符替换为 '↵' 符号"""
@@ -146,17 +152,23 @@ class WordDiffApp:
         self.root.update_idletasks()
         
         mode = self.mode_var.get()
+        # 获取修订模式: "accept" or "reject"
+        rev_mode_str = self.revision_mode_var.get()
+        rev_mode = "accept" if "接受" in rev_mode_str else "reject"
+
         self.text_area.delete(1.0, tk.END)
         
-        if "宏观模式" in mode: self.run_paragraph_mode()
-        elif "精准模式" in mode: self.run_word_mode()
-        else: self.run_smart_mode()
+        # 将 rev_mode 传给具体的执行函数
+        if "宏观模式" in mode: self.run_paragraph_mode(rev_mode)
+        elif "精准模式" in mode: self.run_word_mode(rev_mode)
+        else: self.run_smart_mode(rev_mode)
 
     # --- 比对执行逻辑 (桥接 logic 和 UI) ---
     
-    def run_smart_mode(self):
-        text_a = logic.get_doc_content(self.file_path_a)
-        text_b = logic.get_doc_content(self.file_path_b)
+    def run_smart_mode(self, rev_mode):
+        # 传递 rev_mode 给 logic
+        text_a = logic.get_doc_content(self.file_path_a, mode=rev_mode)
+        text_b = logic.get_doc_content(self.file_path_b, mode=rev_mode)
         if not text_a or not text_b: return
 
         sents_a = logic.split_sentences_smart(text_a)
@@ -191,15 +203,15 @@ class WordDiffApp:
                     # 差异较小，进行微调比对
                     self.diff_words_in_text(str_a, str_b)
 
-    def run_word_mode(self):
-        text_a = logic.get_doc_content(self.file_path_a)
-        text_b = logic.get_doc_content(self.file_path_b)
+    def run_word_mode(self, rev_mode):
+        text_a = logic.get_doc_content(self.file_path_a, mode=rev_mode)
+        text_b = logic.get_doc_content(self.file_path_b, mode=rev_mode)
         if not text_a or not text_b: return
         self.diff_words_in_text(text_a, text_b)
 
-    def run_paragraph_mode(self):
-        paras_a = logic.get_doc_paragraphs(self.file_path_a)
-        paras_b = logic.get_doc_paragraphs(self.file_path_b)
+    def run_paragraph_mode(self, rev_mode):
+        paras_a = logic.get_doc_paragraphs(self.file_path_a, mode=rev_mode)
+        paras_b = logic.get_doc_paragraphs(self.file_path_b, mode=rev_mode)
         if not paras_a or not paras_b: return
         
         matcher = difflib.SequenceMatcher(None, paras_a, paras_b)
