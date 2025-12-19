@@ -2,14 +2,15 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, scrolledtext
 from tkinter import ttk
 import docx
+from docx.oxml.ns import qn 
 import difflib
 import re
 import os
 
-class WordDiffApp:
+class WordDiffApp:  # 修改类名
     def __init__(self, root):
         self.root = root
-        self.root.title("WordDiff - Word比对助手")
+        self.root.title("WordDiff - 文书比对助手") # 修改标题
         self.root.geometry("1100x850")
         
         self.file_path_a = ""
@@ -45,9 +46,8 @@ class WordDiffApp:
         self.mode_combo.current(0)
         self.mode_combo.pack(pady=(2, 5))
 
-        # 2. 高亮开关 (新增)
-        self.highlight_var = tk.BooleanVar(value=True) # 默认开启
-        # command=self.update_tag_style 绑定点击事件，点一下立刻变色
+        # 2. 高亮开关
+        self.highlight_var = tk.BooleanVar(value=True) 
         self.chk_highlight = tk.Checkbutton(action_frame, text="开启背景高亮", 
                                             variable=self.highlight_var, 
                                             command=self.update_tag_style,
@@ -67,7 +67,7 @@ class WordDiffApp:
         legend_frame.pack(anchor="w", pady=(0, 5))
         tk.Label(legend_frame, text="图例：", font=("Arial", 10, "bold")).pack(side=tk.LEFT)
         tk.Label(legend_frame, text="[删除]", fg="#FF3B30", font=("Arial", 10, "overstrike")).pack(side=tk.LEFT, padx=5)
-        tk.Label(legend_frame, text="[新增]", fg="#34C759", font=("Arial", 10, "bold")).pack(side=tk.LEFT, padx=5)
+        tk.Label(legend_frame, text="[新增]", fg="#009900", font=("Arial", 10)).pack(side=tk.LEFT, padx=5)
         tk.Label(legend_frame, text="[↵ 换行符]", fg="#999", font=("Arial", 10)).pack(side=tk.LEFT, padx=5)
 
         self.text_area = scrolledtext.ScrolledText(
@@ -78,49 +78,76 @@ class WordDiffApp:
         )
         self.text_area.pack(fill=tk.BOTH, expand=True)
 
-        # 初始化 Tag 样式
         self.update_tag_style()
 
     def update_tag_style(self):
-        """
-        核心功能：动态切换高亮样式
-        不需要重新读取文件或重新比对，直接修改 Text 组件的 tag 配置
-        """
         use_bg = self.highlight_var.get()
-
         if use_bg:
-            # === 模式 A: 强力高亮 (背景色) ===
-            # 删除：浅红背景 + 深红文字 + 删除线
+            # 模式 A: 强力高亮
             self.text_area.tag_config("deleted", background="#FFEEEE", foreground="#CC0000", overstrike=True, font=("Georgia", 14))
-            # 新增：浅绿背景 + 深绿文字
             self.text_area.tag_config("added", background="#EEFFEE", foreground="#006600", font=("Georgia", 14))
         else:
-            # === 模式 B: 清爽模式 (仅文字颜色) ===
-            # 删除：红色文字 + 删除线 (背景透明)
+            # 模式 B: 清爽模式
             self.text_area.tag_config("deleted", background="", foreground="#FF3B30", overstrike=True, font=("Georgia", 14))
-            # 新增：绿色文字 (背景透明)
-            self.text_area.tag_config("added", background="", foreground="#34C759", font=("Georgia", 14))
+            self.text_area.tag_config("added", background="", foreground="#009900", font=("Georgia", 14))
 
-        # 公共样式
         self.text_area.tag_config("info", foreground="#007AFF") 
-        self.text_area.tag_config("common", foreground="") # 默认颜色
+        self.text_area.tag_config("common", foreground="") 
+        self.text_area.tag_config("warning", foreground="#FF9500", font=("Georgia", 12, "italic"))
 
-    def load_file_a(self):
-        filename = filedialog.askopenfilename(filetypes=[("Word Documents", "*.docx")])
-        if filename:
-            self.file_path_a = filename
-            self.label_a.config(text=os.path.basename(filename))
+    def check_revisions(self, path, label_widget):
+        """检查是否有修订模式痕迹，仅用于提示，不做逻辑处理"""
+        try:
+            doc = docx.Document(path)
+            body_element = doc._element.body
+            xml_str = body_element.xml
+            has_ins = "<w:ins " in xml_str
+            has_del = "<w:del " in xml_str
+            
+            status_text = os.path.basename(path)
+            if has_ins or has_del:
+                label_widget.config(text=status_text + " (⚠️ 含修订)", fg="#FF9500")
+                return True
+            else:
+                label_widget.config(text=status_text, fg="black")
+                return False
+        except Exception:
+            label_widget.config(text=os.path.basename(path), fg="black")
+            return False
 
-    def load_file_b(self):
-        filename = filedialog.askopenfilename(filetypes=[("Word Documents", "*.docx")])
-        if filename:
-            self.file_path_b = filename
-            self.label_b.config(text=os.path.basename(filename))
+    def get_para_text_final_view(self, paragraph):
+        """
+        【核心修复】
+        手动解析段落 XML，实现“接受所有修订”的视图。
+        逻辑：
+        1. 遇到 <w:del> (删除的内容) -> 跳过。
+        2. 遇到 <w:ins> (新增的内容) -> 读取里面的 <w:t>。
+        3. 遇到 普通 <w:r> -> 读取里面的 <w:t>。
+        """
+        text = ""
+        # 遍历段落下的所有子元素
+        for child in paragraph._element:
+            # 获取标签名，格式通常是 {http://schemas.openxmlformats.org...}tagname
+            tag = child.tag
+            
+            # 1. 如果是删除 <w:del>，直接忽略，不读取其中内容
+            if tag == qn('w:del'):
+                continue
+            
+            # 2. 如果是插入 <w:ins> 或 普通片段 <w:r> 或 超链接 <w:hyperlink>
+            # 我们需要深入这些节点内部去找文本 <w:t>
+            # child.iter(qn('w:t')) 会找到该节点下所有的文本节点
+            for text_node in child.iter(qn('w:t')):
+                if text_node.text:
+                    text += text_node.text
+                    
+        return text
 
     def get_text_content(self, path):
         try:
             doc = docx.Document(path)
-            return "\n".join([p.text for p in doc.paragraphs if p.text.strip()])
+            # 使用新函数逐段读取
+            return "\n".join([self.get_para_text_final_view(p) for p in doc.paragraphs if self.get_para_text_final_view(p).strip()])
         except Exception as e:
             messagebox.showerror("错误", f"读取文件失败: {path}\n{e}")
             return None
@@ -128,13 +155,31 @@ class WordDiffApp:
     def get_paragraphs(self, path):
         try:
             doc = docx.Document(path)
-            return [p.text for p in doc.paragraphs if p.text.strip()]
+            # 使用新函数返回列表
+            return [self.get_para_text_final_view(p) for p in doc.paragraphs if self.get_para_text_final_view(p).strip()]
         except Exception as e:
             messagebox.showerror("错误", f"读取文件失败: {path}\n{e}")
             return None
 
+    # --- 以下辅助函数保持不变 ---
+    def load_file_a(self):
+        filename = filedialog.askopenfilename(filetypes=[("Word Documents", "*.docx")])
+        if filename:
+            self.file_path_a = filename
+            has_rev = self.check_revisions(filename, self.label_a)
+            if has_rev:
+                messagebox.showwarning("检测到修订", "文件 A 包含未接受的修订。\n程序将强制读取所有【新增内容】，忽略【删除内容】\n即模拟‘接受所有修订’后的状态。")
+
+    def load_file_b(self):
+        filename = filedialog.askopenfilename(filetypes=[("Word Documents", "*.docx")])
+        if filename:
+            self.file_path_b = filename
+            has_rev = self.check_revisions(filename, self.label_b)
+            if has_rev:
+                messagebox.showwarning("检测到修订", "文件 B 包含未接受的修订。\n程序将强制读取所有【新增内容】，忽略【删除内容】。")
+
     def tokenize_words(self, text):
-        return re.findall(r'\w+|[^\w\s]|\s+', text)
+        return re.findall(r'\w+|[^\w\s]|\n+|[ \t]+', text)
 
     def split_sentences_smart(self, text):
         primary_chunks = re.split(r'(\n+)', text)
@@ -156,12 +201,13 @@ class WordDiffApp:
         return final_sentences
 
     def insert_visual(self, text, tag):
-        if text.strip() == "" and "\n" in text:
-            if tag == "deleted" or tag == "added":
-                self.text_area.insert(tk.END, "↵", tag)
-                self.text_area.insert(tk.END, "\n", "common")
-            else:
-                self.text_area.insert(tk.END, text, tag)
+        if "\n" in text and (tag == "deleted" or tag == "added"):
+            for char in text:
+                if char == "\n":
+                    self.text_area.insert(tk.END, "↵", tag)
+                    self.text_area.insert(tk.END, "\n", "common")
+                else:
+                    self.text_area.insert(tk.END, char, tag)
         else:
             self.text_area.insert(tk.END, text, tag)
 
